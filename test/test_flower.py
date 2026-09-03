@@ -1,8 +1,12 @@
 """
 Checks that hvsync_generator is wired up correctly through the Tiny VGA Pmod
 pin packing: hsync/vsync land exactly where the timing parameters say they
-should, and outside display_on the R/G/B bits are always 0 (this is still
-the placeholder -- no flower drawn yet).
+should, and outside display_on the R/G/B bits are always 0.
+
+hsync/vsync are registered off the *old* hpos/vpos (the position during the
+interval that just completed), while display_on and the RGB bits are
+combinational on the *new* hpos/vpos (the position now current after the
+clock edge) -- so each is checked against a different sample.
 """
 import cocotb
 from cocotb.clock import Clock
@@ -41,25 +45,27 @@ async def test_sync_and_blanking(dut):
     assert int(dut.hpos.value) == 0
     assert int(dut.vpos.value) == 0
 
-    hpos_prev, vpos_prev = 0, 0
+    hpos_old, vpos_old = 0, 0
     for line in range(V_MAX + 1):  # one full frame, ending on the wraparound
         for _ in range(H_MAX + 1):
             await RisingEdge(dut.clk)
 
-            expect_hsync = not (H_SYNC_START <= hpos_prev <= H_SYNC_END)
-            expect_vsync = not (V_SYNC_START <= vpos_prev <= V_SYNC_END)
-            assert int(dut.hsync.value) == int(expect_hsync), f"hpos={hpos_prev}"
-            assert int(dut.vsync.value) == int(expect_vsync), f"vpos={vpos_prev}"
+            expect_hsync = not (H_SYNC_START <= hpos_old <= H_SYNC_END)
+            expect_vsync = not (V_SYNC_START <= vpos_old <= V_SYNC_END)
+            assert int(dut.hsync.value) == int(expect_hsync), f"hpos={hpos_old}"
+            assert int(dut.vsync.value) == int(expect_vsync), f"vpos={vpos_old}"
 
-            display_on = hpos_prev < H_DISPLAY and vpos_prev < V_DISPLAY
+            hpos_new = int(dut.hpos.value)
+            vpos_new = int(dut.vpos.value)
+
+            display_on = hpos_new < H_DISPLAY and vpos_new < V_DISPLAY
             if not display_on:
                 assert int(dut.uo_out.value) & RGB_MASK == 0, (
-                    f"lit outside display area at hpos={hpos_prev} vpos={vpos_prev}"
+                    f"lit outside display area at hpos={hpos_new} vpos={vpos_new}"
                 )
 
-            hpos_prev = int(dut.hpos.value)
-            vpos_prev = int(dut.vpos.value)
+            hpos_old, vpos_old = hpos_new, vpos_new
 
-        assert hpos_prev == 0
+        assert hpos_old == 0
         expected_vpos = line + 1 if line < V_MAX else 0
-        assert vpos_prev == expected_vpos
+        assert vpos_old == expected_vpos

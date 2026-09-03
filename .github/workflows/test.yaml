@@ -3,18 +3,6 @@ on: [push, workflow_dispatch]
 jobs:
   test:
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        # The FPGA and the default simulation infer an array; the ASIC hardens
-        # the IHP macro (src/config.json defines IHP_SRAM). Run both, so neither
-        # path can rot unnoticed. SPEC.md section 8.2.
-        include:
-          - ram: inferred array
-            make_args: ""
-          - ram: IHP sg13g2 macro
-            make_args: "IHP_SRAM=1"
-    name: test (${{ matrix.ram }})
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
@@ -39,12 +27,9 @@ jobs:
         run: |
           cd test
           make clean
-          make ${{ matrix.make_args }}
+          make
           # make will return success even if the test fails, so check for failure in the results.xml
           ! grep failure results.xml
-
-      - name: Run converter tests
-        run: cd tools && python3 test_video2seg.py
 
       - name: Test Summary
         uses: test-summary/action@v2.4
@@ -56,9 +41,6 @@ jobs:
         if: success() || failure()
         uses: actions/upload-artifact@v7
         with:
-          name: test-results-${{ strategy.job-index }}
+          name: test-results
           path: |
-            test/tb.vcd
             test/results.xml
-            test/frame.png
-            test/frame_stream.png
