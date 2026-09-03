@@ -1,14 +1,3 @@
-# Must be the first rule in the file so it's the default goal: GATES=yes
-# make (as run by TinyTapeout/tt-gds-action's gl_test) invokes bare `make`,
-# then does `! grep failure results.xml` to check for a failure. Newer
-# cocotb's junit XML has a `failures="0"` summary attribute -- "failure" is
-# a substring of "failures", so that check false-positives on a passing run.
-# We can't edit that action's script, so strip the attribute here instead,
-# but only when it's exactly zero, so a real failure still trips the check.
-.PHONY: all
-all: results.xml
-	@sed -i 's/ failures="0"//' results.xml
-
 SIM ?= icarus
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
