@@ -1,7 +1,7 @@
 # Tiny Tapeout project information
 project:
   title:        "VGA Flower"
-  author:       "Matt Venn & Claude"
+  author:       "Laura, Matt & Claude"
   discord:      "mattvenn"
   description:  "Races the beam to draw a flower on a VGA display, no frame buffer"
   language:     "Verilog"
