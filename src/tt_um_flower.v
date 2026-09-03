@@ -53,7 +53,8 @@ module tt_um_flower (
   localparam SKY_Y     = 120;            // bottom of the sky band
   localparam LEN_MIN   = 40;             // shortest stem
   localparam STEM_HALF_W  = 2;           // 1.5x the original 1 (rounded up)
-  localparam HEAD_R_AXIS  = 22;          // horizontal/vertical ray length: 14 + 8
+  localparam HEAD_R_H     = 24;          // horizontal ray length: 14 + 8 + 2
+  localparam HEAD_R_V     = 22;          // vertical ray length: 14 + 8
   localparam HEAD_R_DIAG  = 14;          // diagonal ray length, unchanged
   localparam HEAD_HALF_W  = 2;           // 2x the original 1
   localparam HEAD_HALF_W_DIAG = 4;       // 2x the original 2, keeps the same ratio
@@ -142,8 +143,8 @@ module tt_um_flower (
 
   wire in_stem = (abs_dx <= STEM_HALF_W) && (vpos >= head_y) && (vpos <= GROUND_Y);
 
-  wire in_head_h      = (abs_dy    <= HEAD_HALF_W)      && (abs_dx <= HEAD_R_AXIS);
-  wire in_head_v      = (abs_dx    <= HEAD_HALF_W)      && (abs_dy <= HEAD_R_AXIS);
+  wire in_head_h      = (abs_dy    <= HEAD_HALF_W)      && (abs_dx <= HEAD_R_H);
+  wire in_head_v      = (abs_dx    <= HEAD_HALF_W)      && (abs_dy <= HEAD_R_V);
   wire in_head_diag1  = (abs_diag1 <= HEAD_HALF_W_DIAG) && (abs_dx <= HEAD_R_DIAG);
   wire in_head_diag2  = (abs_diag2 <= HEAD_HALF_W_DIAG) && (abs_dx <= HEAD_R_DIAG);
   wire in_head = in_head_h || in_head_v || in_head_diag1 || in_head_diag2;
