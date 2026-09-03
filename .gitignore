@@ -1,0 +1,22 @@
+build/
+src/_tt_fpga_top.v
+test/sim_build/
+test/results.xml
+test/frame.ppm
+test/frame.png
+test/frame_delay_*.png
+test/*_diff.png
+test/testcard.png
+*.vcd
+__pycache__/
+
+# Tiny Tapeout flow
+.DS_Store
+*.fst
+*.fst.hier
+runs
+tt_submission
+src/user_config.json
+src/config_merged.json
+test/gate_level_netlist.v
+.superpowers/
