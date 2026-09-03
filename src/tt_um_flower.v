@@ -186,15 +186,25 @@ module tt_um_flower (
     endcase
   end
 
-  localparam [1:0] WHITE_R = 2'b11, WHITE_G = 2'b11, WHITE_B = 2'b11;
-  localparam [1:0] SKY_R   = 2'b00, SKY_G   = 2'b00, SKY_B   = 2'b11;
-  localparam [1:0] GRASS_R = 2'b00, GRASS_G = 2'b11, GRASS_B = 2'b00;
-  localparam [1:0] SUN_R_C = 2'b11, SUN_G_C = 2'b11, SUN_B_C = 2'b00;
+  // Sky and grass are each split into two horizontal bands, half and half.
+  localparam SKY_SPLIT_Y   = SKY_Y / 2;               // 60
+  localparam GRASS_SPLIT_Y = GROUND_Y + (480 - GROUND_Y) / 2; // 420
+
+  localparam [1:0] WHITE_R  = 2'b11, WHITE_G  = 2'b11, WHITE_B  = 2'b11;
+  localparam [1:0] SKY_R    = 2'b00, SKY_G    = 2'b00, SKY_B    = 2'b11; // upper sky
+  localparam [1:0] SKY2_R   = 2'b00, SKY2_G   = 2'b01, SKY2_B   = 2'b11; // lower sky: 013
+  localparam [1:0] GRASS_R  = 2'b00, GRASS_G  = 2'b11, GRASS_B  = 2'b00; // upper grass / stems
+  localparam [1:0] GRASS2_R = 2'b00, GRASS2_G = 2'b01, GRASS2_B = 2'b00; // lower grass: 010
+  localparam [1:0] SUN_R_C  = 2'b11, SUN_G_C  = 2'b11, SUN_B_C  = 2'b00;
 
   reg [1:0] R, G, B;
   always @(*) begin
-    if (vpos < SKY_Y)
+    if (vpos < SKY_SPLIT_Y)
       {R, G, B} = in_sun ? {SUN_R_C, SUN_G_C, SUN_B_C} : {SKY_R, SKY_G, SKY_B};
+    else if (vpos < SKY_Y)
+      {R, G, B} = in_sun ? {SUN_R_C, SUN_G_C, SUN_B_C} : {SKY2_R, SKY2_G, SKY2_B};
+    else if (vpos >= GRASS_SPLIT_Y)
+      {R, G, B} = {GRASS2_R, GRASS2_G, GRASS2_B};
     else if (vpos >= GROUND_Y)
       {R, G, B} = {GRASS_R, GRASS_G, GRASS_B};
     else if (in_head)
