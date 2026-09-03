@@ -152,6 +152,15 @@ module tt_um_flower (
   // Sun: scrolls right at half the flowers' speed, wrapping at the screen
   // edge; centred vertically in the sky band. Same octagon distance
   // approximation as the rest of the design -- no multiplier.
+  //
+  // Two extra copies of the sun are evaluated 640px either side of the
+  // real one (centred at sun_x - 640 and sun_x + 640). Only one is ever
+  // in range of the screen at a time: the "-640" copy renders the sliver
+  // that has wrapped onto the left edge while the real sun is still
+  // exiting on the right, and the "+640" copy renders the sliver still
+  // due to appear on the right edge just after sun_x itself has wrapped
+  // back to 0. Together they keep the total lit width constant through
+  // the wrap instead of the sun shrinking before it reappears.
   localparam SUN_CY = SKY_Y / 2;   // 60, centred in the 0..119 sky band
   localparam SUN_R  = 35;          // 28 * 1.25
   wire signed [10:0] sdx = $signed({1'b0, hpos}) - $signed({1'b0, sun_x});
@@ -160,7 +169,23 @@ module tt_um_flower (
   wire [9:0] s_mag_y = sdy[10] ? -sdy : sdy;
   wire [9:0] s_mx = (s_mag_x > s_mag_y) ? s_mag_x : s_mag_y;
   wire [9:0] s_mn = (s_mag_x > s_mag_y) ? s_mag_y : s_mag_x;
-  wire in_sun = (s_mx + (s_mn >> 1)) <= SUN_R;
+  wire in_sun_main = (s_mx + (s_mn >> 1)) <= SUN_R;
+
+  wire signed [11:0] sdx_wrap_lo = $signed({2'b00, hpos})
+                                  - ($signed({2'b00, sun_x}) - 12'sd640);
+  wire [10:0] s_mag_x_wrap_lo = sdx_wrap_lo[11] ? -sdx_wrap_lo : sdx_wrap_lo;
+  wire [10:0] s_mx_wrap_lo = (s_mag_x_wrap_lo > s_mag_y) ? s_mag_x_wrap_lo : {1'b0, s_mag_y};
+  wire [10:0] s_mn_wrap_lo = (s_mag_x_wrap_lo > s_mag_y) ? {1'b0, s_mag_y} : s_mag_x_wrap_lo;
+  wire in_sun_wrap_lo = (s_mx_wrap_lo + (s_mn_wrap_lo >> 1)) <= SUN_R;
+
+  wire signed [11:0] sdx_wrap_hi = $signed({2'b00, hpos})
+                                  - ($signed({2'b00, sun_x}) + 12'sd640);
+  wire [10:0] s_mag_x_wrap_hi = sdx_wrap_hi[11] ? -sdx_wrap_hi : sdx_wrap_hi;
+  wire [10:0] s_mx_wrap_hi = (s_mag_x_wrap_hi > s_mag_y) ? s_mag_x_wrap_hi : {1'b0, s_mag_y};
+  wire [10:0] s_mn_wrap_hi = (s_mag_x_wrap_hi > s_mag_y) ? {1'b0, s_mag_y} : s_mag_x_wrap_hi;
+  wire in_sun_wrap_hi = (s_mx_wrap_hi + (s_mn_wrap_hi >> 1)) <= SUN_R;
+
+  wire in_sun = in_sun_main || in_sun_wrap_lo || in_sun_wrap_hi;
 
   // Flower colour palette (RGB222), picked from the RGB222 swatch table by
   // hand -- labels below are the R,G,B digits.
