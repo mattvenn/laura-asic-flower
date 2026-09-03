@@ -1,6 +1,19 @@
-// Vendored unmodified from https://github.com/TinyTapeout/vga-playground
-// (src/examples/common/hvsync_generator.v), CC0 licensed. Do not edit here --
-// if the timing needs to change, override the parameters at instantiation.
+// Based on https://github.com/TinyTapeout/vga-playground
+// (src/examples/common/hvsync_generator.v), CC0 licensed. If the timing
+// needs to change, override the parameters at instantiation rather than
+// editing the constants below.
+//
+// One change from upstream: hpos/vpos use an explicit asynchronous reset
+// instead of folding `reset` into the same-cycle next-state mux (the
+// original `hmaxxed`/`vmaxxed` included `|| reset`). That synchronous-reset
+// style makes each bit's reset value dependent on that bit's own current
+// (self-feedback) value through the mux, which OpenLane's synthesis mapped
+// to a reconvergent-fanout structure for two vpos bits -- functionally fine
+// on real silicon, but gate-level 4-state simulation can't resolve the
+// resulting combinational loop past X, even after thousands of reset
+// cycles (confirmed locally against the actual synthesized netlist). An
+// async reset drives hpos/vpos to 0 directly through each flop's own
+// reset pin, sidestepping that loop entirely.
 `ifndef HVSYNC_GENERATOR_H
 `define HVSYNC_GENERATOR_H
 
@@ -40,28 +53,38 @@ module hvsync_generator(clk, reset, hsync, vsync, display_on, hpos, vpos);
   parameter V_SYNC_END      = V_DISPLAY + V_BOTTOM + V_SYNC - 1;
   parameter V_MAX           = V_DISPLAY + V_TOP + V_BOTTOM + V_SYNC - 1;
 
-  wire hmaxxed = (hpos == H_MAX) || reset;	// set when hpos is maximum
-  wire vmaxxed = (vpos == V_MAX) || reset;	// set when vpos is maximum
+  wire hmaxxed = (hpos == H_MAX);	// set when hpos is maximum
+  wire vmaxxed = (vpos == V_MAX);	// set when vpos is maximum
 
   // horizontal position counter
-  always @(posedge clk)
+  always @(posedge clk or posedge reset)
   begin
-    hsync <= ~(hpos>=H_SYNC_START && hpos<=H_SYNC_END);
-    if(hmaxxed)
-      hpos <= 0;
-    else
-      hpos <= hpos + 1;
+    if (reset) begin
+      hsync <= 1;
+      hpos  <= 0;
+    end else begin
+      hsync <= ~(hpos>=H_SYNC_START && hpos<=H_SYNC_END);
+      if(hmaxxed)
+        hpos <= 0;
+      else
+        hpos <= hpos + 1;
+    end
   end
 
   // vertical position counter
-  always @(posedge clk)
+  always @(posedge clk or posedge reset)
   begin
-    vsync <= ~(vpos>=V_SYNC_START && vpos<=V_SYNC_END);
-    if(hmaxxed)
-      if (vmaxxed)
-        vpos <= 0;
-      else
-        vpos <= vpos + 1;
+    if (reset) begin
+      vsync <= 1;
+      vpos  <= 0;
+    end else begin
+      vsync <= ~(vpos>=V_SYNC_START && vpos<=V_SYNC_END);
+      if(hmaxxed)
+        if (vmaxxed)
+          vpos <= 0;
+        else
+          vpos <= vpos + 1;
+    end
   end
 
   // display_on is set when beam is in "safe" visible frame
