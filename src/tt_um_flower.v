@@ -1,17 +1,20 @@
 /*
- * A row of ~20 stick flowers, races the beam -- no frame buffer, no
- * multiplier anywhere. Each flower is a green stem (random length) topped
- * with a head of 4 lines through a point (8 ray-ends), in a random colour
- * from a small fixed palette. Sky (blue) on top, grass (green, matching the
- * stems) on the bottom, white in between. See flower.txt.
+ * A field of stick flowers, scrolling slowly left, races the beam -- no
+ * frame buffer, no multiplier anywhere. Each flower is a green stem
+ * (random length) topped with a head of 4 lines through a point (8
+ * ray-ends), in a random colour from a small fixed palette. Sky (blue,
+ * with a yellow sun) on top, grass (green, matching the stems) on the
+ * bottom, white in between. See flower.txt.
  *
- * "Random" here means LFSR-generated, not a stored table: the LFSR resets
- * to a fixed seed at the start of every scanline (hpos==0) and steps once
- * per flower slot boundary. Since hpos replays identically every line, this
- * reproduces the same sequence every frame -- a static picture -- without
- * storing per-flower state for all 20 flowers. It also means turning this
- * into a scrolling animation later is just: don't reset every line, keep
- * advancing as new flowers scroll into view.
+ * "Random" means a cheap stateless hash of the flower's position in an
+ * infinite scrolling world, not a stored table or a stepped LFSR: world_pix
+ * = scroll_int + hpos gives each screen column an absolute world
+ * coordinate, world_pix>>5 gives which 32px flower slot it's in, and
+ * mix16() hashes that slot index straight to a (length, colour) pair.
+ * Because it's a pure function of the slot index, a flower keeps the same
+ * length/colour for as long as it's on screen and automatically gets new
+ * (but consistent) values as new slots scroll in from the right -- no
+ * shift register of visible flowers' state needed.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -42,44 +45,61 @@ module tt_um_flower (
       .vpos(vpos)
   );
 
-  // Layout: 640/32 = 20 flower slots, each 32px wide, flower centred in it.
+  // Layout: 640/32 = 20 flower slots on screen at once, each 32px wide,
+  // flower centred in it.
   localparam SLOT_BITS = 5;              // 2**5 = 32px per slot
   localparam GROUND_Y  = 360;            // top of the grass band / stem base
   localparam SKY_Y     = 120;            // bottom of the sky band
   localparam LEN_MIN   = 40;             // shortest stem
-  localparam STEM_HALF_W = 1;
+  localparam STEM_HALF_W = 2;            // 1.5x the original 1 (rounded up)
   localparam HEAD_R      = 14;           // ray length from the flower centre
-  localparam HEAD_HALF_W = 1;
-  localparam HEAD_HALF_W_DIAG = 2;       // thicker so diagonals look ~equal width
+  localparam HEAD_HALF_W = 2;            // 2x the original 1
+  localparam HEAD_HALF_W_DIAG = 4;       // 2x the original 2, keeps the same ratio
 
-  // 16-bit maximal-length Fibonacci LFSR (taps 16,14,13,11).
-  localparam [15:0] LFSR_SEED = 16'hACE1;
-  reg  [15:0] lfsr;
-  wire        lfsr_fb = lfsr[15] ^ lfsr[13] ^ lfsr[12] ^ lfsr[10];
-  wire [15:0] lfsr_next = {lfsr[14:0], lfsr_fb};
-
-  reg [6:0] cur_len;   // LEN_MIN + this = stem length, 40..167
-  reg [2:0] cur_col;   // palette index
-
-  wire new_line   = (hpos == 0);
-  wire new_flower = (hpos[SLOT_BITS-1:0] == 0) && (hpos < 640);
+  // Scroll: one world pixel every 4 frames (~15px/s at 60Hz), so a new
+  // flower slot (32px) scrolls in roughly every 2 seconds.
+  localparam FRAME_DIV_BITS = 2;
+  reg [FRAME_DIV_BITS-1:0] frame_div;
+  reg [15:0] scroll_int;
+  wire new_frame = (hpos == 0) && (vpos == 0);
 
   always @(posedge clk) begin
-    if (new_line) begin
-      lfsr    <= LFSR_SEED;
-      cur_len <= LFSR_SEED[6:0];
-      cur_col <= LFSR_SEED[9:7];
-    end else if (new_flower) begin
-      lfsr    <= lfsr_next;
-      cur_len <= lfsr_next[6:0];
-      cur_col <= lfsr_next[9:7];
+    if (new_frame) begin
+      if (frame_div == {FRAME_DIV_BITS{1'b1}}) begin
+        frame_div   <= 0;
+        scroll_int  <= scroll_int + 1'b1;
+      end else begin
+        frame_div <= frame_div + 1'b1;
+      end
     end
   end
+
+  wire [15:0] world_pix = scroll_int + {6'b0, hpos};
+  wire [10:0] slot_idx  = world_pix[15:5];
+  wire [4:0]  local_x   = world_pix[4:0];
+
+  // Cheap stateless xorshift-style hash: no multiplier, just constant
+  // shifts and XORs.
+  function [15:0] mix16;
+    input [15:0] seed;
+    reg [15:0] h;
+    begin
+      h = seed ^ 16'h9E37;
+      h = h ^ (h << 7);
+      h = h ^ (h >> 9);
+      h = h ^ (h << 4);
+      mix16 = h;
+    end
+  endfunction
+
+  wire [15:0] flower_hash = mix16({5'b0, slot_idx});
+  wire [6:0] cur_len = flower_hash[6:0];   // LEN_MIN + this = stem length, 40..167
+  wire [3:0] cur_col = flower_hash[10:7];  // palette index, 0..15
 
   wire [9:0] head_y = GROUND_Y - (LEN_MIN + cur_len);
 
   // Position within the current flower's slot, relative to its centre.
-  wire signed [7:0]  dx = $signed({2'b0, hpos[SLOT_BITS-1:0]}) - 8'sd16;  // -16..15
+  wire signed [7:0]  dx = $signed({2'b0, local_x}) - 8'sd16;         // -16..15
   wire signed [10:0] dy = $signed({1'b0, vpos}) - $signed({1'b0, head_y}); // ~-320..287
 
   wire [7:0]  abs_dx = dx[7]  ? -dx : dx;
@@ -102,30 +122,50 @@ module tt_um_flower (
   wire in_head_diag2  = (abs_diag2 <= HEAD_HALF_W_DIAG) && (abs_dx <= HEAD_R);
   wire in_head = in_head_h || in_head_v || in_head_diag1 || in_head_diag2;
 
-  // Flower colour palette (RGB222), warm tones only so they read clearly
-  // against the blue sky / green grass / white background.
+  // Sun: fixed in the top right corner (doesn't scroll), same octagon
+  // distance approximation as the rest of the design -- no multiplier.
+  localparam SUN_CX = 600, SUN_CY = 50, SUN_R = 28;
+  wire signed [10:0] sdx = $signed({1'b0, hpos}) - SUN_CX;
+  wire signed [10:0] sdy = $signed({1'b0, vpos}) - SUN_CY;
+  wire [9:0] s_mag_x = sdx[10] ? -sdx : sdx;
+  wire [9:0] s_mag_y = sdy[10] ? -sdy : sdy;
+  wire [9:0] s_mx = (s_mag_x > s_mag_y) ? s_mag_x : s_mag_y;
+  wire [9:0] s_mn = (s_mag_x > s_mag_y) ? s_mag_y : s_mag_x;
+  wire in_sun = (s_mx + (s_mn >> 1)) <= SUN_R;
+
+  // Flower colour palette (RGB222), picked from the RGB222 swatch table by
+  // hand -- labels below are the R,G,B digits.
   reg [1:0] pal_r, pal_g, pal_b;
   always @(*) begin
     case (cur_col)
-      3'd0: {pal_r, pal_g, pal_b} = {2'd3, 2'd0, 2'd0}; // red
-      3'd1: {pal_r, pal_g, pal_b} = {2'd3, 2'd1, 2'd0}; // orange
-      3'd2: {pal_r, pal_g, pal_b} = {2'd3, 2'd3, 2'd0}; // yellow
-      3'd3: {pal_r, pal_g, pal_b} = {2'd3, 2'd2, 2'd1}; // salmon
-      3'd4: {pal_r, pal_g, pal_b} = {2'd3, 2'd0, 2'd2}; // pink
-      3'd5: {pal_r, pal_g, pal_b} = {2'd3, 2'd0, 2'd3}; // magenta
-      3'd6: {pal_r, pal_g, pal_b} = {2'd1, 2'd0, 2'd3}; // purple
-      3'd7: {pal_r, pal_g, pal_b} = {2'd3, 2'd1, 2'd1}; // coral
+      4'd0:  {pal_r, pal_g, pal_b} = {2'd0, 2'd1, 2'd3}; // 013
+      4'd1:  {pal_r, pal_g, pal_b} = {2'd0, 2'd2, 2'd1}; // 021
+      4'd2:  {pal_r, pal_g, pal_b} = {2'd1, 2'd0, 2'd2}; // 102
+      4'd3:  {pal_r, pal_g, pal_b} = {2'd2, 2'd0, 2'd1}; // 201
+      4'd4:  {pal_r, pal_g, pal_b} = {2'd2, 2'd0, 2'd2}; // 202
+      4'd5:  {pal_r, pal_g, pal_b} = {2'd1, 2'd2, 2'd3}; // 123
+      4'd6:  {pal_r, pal_g, pal_b} = {2'd3, 2'd0, 2'd0}; // 300
+      4'd7:  {pal_r, pal_g, pal_b} = {2'd2, 2'd2, 2'd3}; // 223
+      4'd8:  {pal_r, pal_g, pal_b} = {2'd2, 2'd3, 2'd2}; // 232
+      4'd9:  {pal_r, pal_g, pal_b} = {2'd3, 2'd1, 2'd0}; // 310
+      4'd10: {pal_r, pal_g, pal_b} = {2'd3, 2'd1, 2'd3}; // 313
+      4'd11: {pal_r, pal_g, pal_b} = {2'd3, 2'd2, 2'd3}; // 323
+      4'd12: {pal_r, pal_g, pal_b} = {2'd3, 2'd3, 2'd0}; // 330
+      4'd13: {pal_r, pal_g, pal_b} = {2'd3, 2'd3, 2'd1}; // 331
+      4'd14: {pal_r, pal_g, pal_b} = {2'd3, 2'd2, 2'd0}; // 320
+      4'd15: {pal_r, pal_g, pal_b} = {2'd2, 2'd1, 2'd3}; // 213
     endcase
   end
 
   localparam [1:0] WHITE_R = 2'b11, WHITE_G = 2'b11, WHITE_B = 2'b11;
   localparam [1:0] SKY_R   = 2'b00, SKY_G   = 2'b00, SKY_B   = 2'b11;
   localparam [1:0] GRASS_R = 2'b00, GRASS_G = 2'b11, GRASS_B = 2'b00;
+  localparam [1:0] SUN_R_C = 2'b11, SUN_G_C = 2'b11, SUN_B_C = 2'b00;
 
   reg [1:0] R, G, B;
   always @(*) begin
     if (vpos < SKY_Y)
-      {R, G, B} = {SKY_R, SKY_G, SKY_B};
+      {R, G, B} = in_sun ? {SUN_R_C, SUN_G_C, SUN_B_C} : {SKY_R, SKY_G, SKY_B};
     else if (vpos >= GROUND_Y)
       {R, G, B} = {GRASS_R, GRASS_G, GRASS_B};
     else if (in_head)
