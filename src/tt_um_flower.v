@@ -3,7 +3,8 @@
  * frame buffer, no multiplier anywhere. Each flower is a green stem
  * (random length) topped with a head of 4 lines through a point (8
  * ray-ends), in a random colour from a small fixed palette. Sky (blue,
- * with a yellow sun) on top, grass (green, matching the stems) on the
+ * with a yellow sun scrolling right at half the flowers' speed, wrapping
+ * at the screen edge) on top, grass (green, matching the stems) on the
  * bottom, white in between. See flower.txt.
  *
  * "Random" means a cheap stateless hash of the flower's position in an
@@ -51,25 +52,50 @@ module tt_um_flower (
   localparam GROUND_Y  = 360;            // top of the grass band / stem base
   localparam SKY_Y     = 120;            // bottom of the sky band
   localparam LEN_MIN   = 40;             // shortest stem
-  localparam STEM_HALF_W = 2;            // 1.5x the original 1 (rounded up)
-  localparam HEAD_R      = 14;           // ray length from the flower centre
-  localparam HEAD_HALF_W = 2;            // 2x the original 1
+  localparam STEM_HALF_W  = 2;           // 1.5x the original 1 (rounded up)
+  localparam HEAD_R_AXIS  = 22;          // horizontal/vertical ray length: 14 + 8
+  localparam HEAD_R_DIAG  = 14;          // diagonal ray length, unchanged
+  localparam HEAD_HALF_W  = 2;           // 2x the original 1
   localparam HEAD_HALF_W_DIAG = 4;       // 2x the original 2, keeps the same ratio
 
-  // Scroll: one world pixel every 4 frames (~15px/s at 60Hz), so a new
-  // flower slot (32px) scrolls in roughly every 2 seconds.
+  wire new_frame = (hpos == 0) && (vpos == 0);
+
+  // Flower scroll: one world pixel every 4 frames (~15px/s at 60Hz), so a
+  // new flower slot (32px) scrolls in roughly every 2 seconds.
   localparam FRAME_DIV_BITS = 2;
   reg [FRAME_DIV_BITS-1:0] frame_div;
   reg [15:0] scroll_int;
-  wire new_frame = (hpos == 0) && (vpos == 0);
 
   always @(posedge clk) begin
-    if (new_frame) begin
+    if (!rst_n) begin
+      frame_div  <= 0;
+      scroll_int <= 0;
+    end else if (new_frame) begin
       if (frame_div == {FRAME_DIV_BITS{1'b1}}) begin
         frame_div   <= 0;
         scroll_int  <= scroll_int + 1'b1;
       end else begin
         frame_div <= frame_div + 1'b1;
+      end
+    end
+  end
+
+  // Sun scroll: half the flowers' rate (one screen pixel every 8 frames),
+  // moving right instead of left, wrapping back to the left edge at 640.
+  localparam SUN_FRAME_DIV_BITS = 3;
+  reg [SUN_FRAME_DIV_BITS-1:0] sun_frame_div;
+  reg [9:0] sun_x;
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      sun_frame_div <= 0;
+      sun_x         <= 600;
+    end else if (new_frame) begin
+      if (sun_frame_div == {SUN_FRAME_DIV_BITS{1'b1}}) begin
+        sun_frame_div <= 0;
+        sun_x         <= (sun_x == 10'd639) ? 10'd0 : sun_x + 1'b1;
+      end else begin
+        sun_frame_div <= sun_frame_div + 1'b1;
       end
     end
   end
@@ -116,16 +142,18 @@ module tt_um_flower (
 
   wire in_stem = (abs_dx <= STEM_HALF_W) && (vpos >= head_y) && (vpos <= GROUND_Y);
 
-  wire in_head_h      = (abs_dy    <= HEAD_HALF_W)      && (abs_dx <= HEAD_R);
-  wire in_head_v      = (abs_dx    <= HEAD_HALF_W)      && (abs_dy <= HEAD_R);
-  wire in_head_diag1  = (abs_diag1 <= HEAD_HALF_W_DIAG) && (abs_dx <= HEAD_R);
-  wire in_head_diag2  = (abs_diag2 <= HEAD_HALF_W_DIAG) && (abs_dx <= HEAD_R);
+  wire in_head_h      = (abs_dy    <= HEAD_HALF_W)      && (abs_dx <= HEAD_R_AXIS);
+  wire in_head_v      = (abs_dx    <= HEAD_HALF_W)      && (abs_dy <= HEAD_R_AXIS);
+  wire in_head_diag1  = (abs_diag1 <= HEAD_HALF_W_DIAG) && (abs_dx <= HEAD_R_DIAG);
+  wire in_head_diag2  = (abs_diag2 <= HEAD_HALF_W_DIAG) && (abs_dx <= HEAD_R_DIAG);
   wire in_head = in_head_h || in_head_v || in_head_diag1 || in_head_diag2;
 
-  // Sun: fixed in the top right corner (doesn't scroll), same octagon
-  // distance approximation as the rest of the design -- no multiplier.
-  localparam SUN_CX = 600, SUN_CY = 50, SUN_R = 28;
-  wire signed [10:0] sdx = $signed({1'b0, hpos}) - SUN_CX;
+  // Sun: scrolls right at half the flowers' speed, wrapping at the screen
+  // edge; centred vertically in the sky band. Same octagon distance
+  // approximation as the rest of the design -- no multiplier.
+  localparam SUN_CY = SKY_Y / 2;   // 60, centred in the 0..119 sky band
+  localparam SUN_R  = 35;          // 28 * 1.25
+  wire signed [10:0] sdx = $signed({1'b0, hpos}) - $signed({1'b0, sun_x});
   wire signed [10:0] sdy = $signed({1'b0, vpos}) - SUN_CY;
   wire [9:0] s_mag_x = sdx[10] ? -sdx : sdx;
   wire [9:0] s_mag_y = sdy[10] ? -sdy : sdy;

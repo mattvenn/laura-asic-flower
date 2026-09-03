@@ -3,10 +3,12 @@ Checks that hvsync_generator is wired up correctly through the Tiny VGA Pmod
 pin packing: hsync/vsync land exactly where the timing parameters say they
 should, and outside display_on the R/G/B bits are always 0.
 
-hsync/vsync are registered off the *old* hpos/vpos (the position during the
-interval that just completed), while display_on and the RGB bits are
-combinational on the *new* hpos/vpos (the position now current after the
-clock edge) -- so each is checked against a different sample.
+Only ports are touched (clk, rst_n, ena, ui_in, uio_in, uo_out, uio_out,
+uio_oe) -- hpos/vpos/hsync/vsync are internal wires inside tt_um_flower, not
+ports, and a gate-level netlist won't expose them under those names (or at
+all, once synthesis flattens/renames internals). So hpos/vpos are modelled
+here in Python instead of read from the DUT, mirroring exactly what
+hvsync_generator does, and only uo_out is ever sampled.
 """
 import cocotb
 from cocotb.clock import Clock
@@ -25,6 +27,8 @@ V_SYNC_END = V_SYNC_START + V_SYNC - 1
 V_MAX = V_DISPLAY + V_TOP + V_BOTTOM + V_SYNC - 1
 
 RGB_MASK = 0b0111_0111  # uo_out bits 0,1,2,4,5,6 -- everything but hsync/vsync
+HSYNC_BIT = 0b1000_0000
+VSYNC_BIT = 0b0000_1000
 
 
 async def reset(dut):
@@ -42,30 +46,35 @@ async def test_sync_and_blanking(dut):
     cocotb.start_soon(Clock(dut.clk, PERIOD_NS, unit="ns").start())
     await reset(dut)
 
-    assert int(dut.hpos.value) == 0
-    assert int(dut.vpos.value) == 0
-
-    hpos_old, vpos_old = 0, 0
+    # hvsync_generator's reset forces hpos/vpos to 0 for as long as it's
+    # asserted, and reset() above releases it well before this point -- so
+    # the model starts at (0, 0) too. If that were somehow wrong, the very
+    # first iteration below would immediately catch the mismatch.
+    hpos, vpos = 0, 0
     for line in range(V_MAX + 1):  # one full frame, ending on the wraparound
         for _ in range(H_MAX + 1):
+            expect_hsync = not (H_SYNC_START <= hpos <= H_SYNC_END)
+            expect_vsync = not (V_SYNC_START <= vpos <= V_SYNC_END)
+
+            hmaxxed = hpos == H_MAX
+            vmaxxed = vpos == V_MAX
+            hpos_new = 0 if hmaxxed else hpos + 1
+            vpos_new = (0 if vmaxxed else vpos + 1) if hmaxxed else vpos
+
             await RisingEdge(dut.clk)
+            uo_out = int(dut.uo_out.value)
 
-            expect_hsync = not (H_SYNC_START <= hpos_old <= H_SYNC_END)
-            expect_vsync = not (V_SYNC_START <= vpos_old <= V_SYNC_END)
-            assert int(dut.hsync.value) == int(expect_hsync), f"hpos={hpos_old}"
-            assert int(dut.vsync.value) == int(expect_vsync), f"vpos={vpos_old}"
-
-            hpos_new = int(dut.hpos.value)
-            vpos_new = int(dut.vpos.value)
+            assert bool(uo_out & HSYNC_BIT) == expect_hsync, f"hpos={hpos}"
+            assert bool(uo_out & VSYNC_BIT) == expect_vsync, f"vpos={vpos}"
 
             display_on = hpos_new < H_DISPLAY and vpos_new < V_DISPLAY
             if not display_on:
-                assert int(dut.uo_out.value) & RGB_MASK == 0, (
+                assert uo_out & RGB_MASK == 0, (
                     f"lit outside display area at hpos={hpos_new} vpos={vpos_new}"
                 )
 
-            hpos_old, vpos_old = hpos_new, vpos_new
+            hpos, vpos = hpos_new, vpos_new
 
-        assert hpos_old == 0
+        assert hpos == 0
         expected_vpos = line + 1 if line < V_MAX else 0
-        assert vpos_old == expected_vpos
+        assert vpos == expected_vpos
