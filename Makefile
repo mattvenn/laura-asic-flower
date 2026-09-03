@@ -16,8 +16,7 @@ PCF        = $(TT_TOOLS)/fpga/tt_fpga_fabricfoxv2.pcf
 WRAPPER    = $(TT_TOOLS)/fpga/tt_fpga_top.v
 
 SOURCES  = src/tt_um_flower.v \
-           src/hvsync_generator.v \
-           src/drop_shape.v
+           src/hvsync_generator.v
 
 BUILD    = build
 

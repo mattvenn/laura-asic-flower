@@ -1,11 +1,17 @@
 /*
- * VGA flower, races the beam -- no frame buffer, no memory at all. Colour is
- * a pure function of (hpos, vpos), recomputed every pixel: a yellow centre
- * disc, 6 purple drop-shaped petals, a green stem, and 2 larger green
- * drop-shaped leaves, all on a white background. See flower.txt.
+ * A row of ~20 stick flowers, races the beam -- no frame buffer, no
+ * multiplier anywhere. Each flower is a green stem (random length) topped
+ * with a head of 4 lines through a point (8 ray-ends), in a random colour
+ * from a small fixed palette. Sky (blue) on top, grass (green, matching the
+ * stems) on the bottom, white in between. See flower.txt.
  *
- * Static picture for now (per flower.txt); layering (front to back) is
- * centre, petals, leaves, stem, background -- see the priority mux below.
+ * "Random" here means LFSR-generated, not a stored table: the LFSR resets
+ * to a fixed seed at the start of every scanline (hpos==0) and steps once
+ * per flower slot boundary. Since hpos replays identically every line, this
+ * reproduces the same sequence every frame -- a static picture -- without
+ * storing per-flower state for all 20 flowers. It also means turning this
+ * into a scrolling animation later is just: don't reset every line, keep
+ * advancing as new flowers scroll into view.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -36,71 +42,96 @@ module tt_um_flower (
       .vpos(vpos)
   );
 
-  // Flower centre: a plain yellow disc, octagon-approximated (max+min/2,
-  // same trick as vga-playground's rings example -- no multiplier).
-  localparam CX = 320, CY = 170, R_CENTER = 24;
+  // Layout: 640/32 = 20 flower slots, each 32px wide, flower centred in it.
+  localparam SLOT_BITS = 5;              // 2**5 = 32px per slot
+  localparam GROUND_Y  = 360;            // top of the grass band / stem base
+  localparam SKY_Y     = 120;            // bottom of the sky band
+  localparam LEN_MIN   = 40;             // shortest stem
+  localparam STEM_HALF_W = 1;
+  localparam HEAD_R      = 14;           // ray length from the flower centre
+  localparam HEAD_HALF_W = 1;
+  localparam HEAD_HALF_W_DIAG = 2;       // thicker so diagonals look ~equal width
 
-  wire signed [10:0] cdx = $signed({1'b0, hpos}) - CX;
-  wire signed [10:0] cdy = $signed({1'b0, vpos}) - CY;
-  wire [9:0] c_mag_x = cdx[10] ? -cdx : cdx;
-  wire [9:0] c_mag_y = cdy[10] ? -cdy : cdy;
-  wire [9:0] c_mx = (c_mag_x > c_mag_y) ? c_mag_x : c_mag_y;
-  wire [9:0] c_mn = (c_mag_x > c_mag_y) ? c_mag_y : c_mag_x;
-  wire in_center = (c_mx + (c_mn >> 1)) <= R_CENTER;
+  // 16-bit maximal-length Fibonacci LFSR (taps 16,14,13,11).
+  localparam [15:0] LFSR_SEED = 16'hACE1;
+  reg  [15:0] lfsr;
+  wire        lfsr_fb = lfsr[15] ^ lfsr[13] ^ lfsr[12] ^ lfsr[10];
+  wire [15:0] lfsr_next = {lfsr[14:0], lfsr_fb};
 
-  // Stem: a vertical green bar below the centre. Half-width 5 is 1.5x the
-  // original half-width of 3 (rounded from 4.5).
-  localparam STEM_X0 = CX - 5, STEM_X1 = CX + 5;
-  localparam STEM_Y0 = 190, STEM_Y1 = 460;
-  wire in_stem = (hpos >= STEM_X0) && (hpos <= STEM_X1) &&
-                 (vpos >= STEM_Y0) && (vpos <= STEM_Y1);
+  reg [6:0] cur_len;   // LEN_MIN + this = stem length, 40..167
+  reg [2:0] cur_col;   // palette index
 
-  // 6 petals, 60 degrees apart, one pointing straight up. Base/tip points
-  // and the fixed-point (axis, perpendicular) pairs were precomputed
-  // offline for these angles -- see drop_shape.v for what they mean.
-  wire petal0, petal1, petal2, petal3, petal4, petal5;
-  drop_shape #(.BX(320), .BY(146), .TX(320), .TY( 82), .AX(   0), .AY(-256), .PX( 256), .PY(   0), .L(64), .R_BASE(14), .R_TIP(28))
-      p0 (.pix_x(hpos), .pix_y(vpos), .hit(petal0));
-  drop_shape #(.BX(341), .BY(158), .TX(396), .TY(126), .AX( 222), .AY(-128), .PX( 128), .PY( 222), .L(64), .R_BASE(14), .R_TIP(28))
-      p1 (.pix_x(hpos), .pix_y(vpos), .hit(petal1));
-  drop_shape #(.BX(341), .BY(182), .TX(396), .TY(214), .AX( 222), .AY( 128), .PX(-128), .PY( 222), .L(64), .R_BASE(14), .R_TIP(28))
-      p2 (.pix_x(hpos), .pix_y(vpos), .hit(petal2));
-  drop_shape #(.BX(320), .BY(194), .TX(320), .TY(258), .AX(   0), .AY( 256), .PX(-256), .PY(   0), .L(64), .R_BASE(14), .R_TIP(28))
-      p3 (.pix_x(hpos), .pix_y(vpos), .hit(petal3));
-  drop_shape #(.BX(299), .BY(182), .TX(244), .TY(214), .AX(-222), .AY( 128), .PX(-128), .PY(-222), .L(64), .R_BASE(14), .R_TIP(28))
-      p4 (.pix_x(hpos), .pix_y(vpos), .hit(petal4));
-  drop_shape #(.BX(299), .BY(158), .TX(244), .TY(126), .AX(-222), .AY(-128), .PX( 128), .PY(-222), .L(64), .R_BASE(14), .R_TIP(28))
-      p5 (.pix_x(hpos), .pix_y(vpos), .hit(petal5));
+  wire new_line   = (hpos == 0);
+  wire new_flower = (hpos[SLOT_BITS-1:0] == 0) && (hpos < 640);
 
-  wire in_petals = petal0 | petal1 | petal2 | petal3 | petal4 | petal5;
+  always @(posedge clk) begin
+    if (new_line) begin
+      lfsr    <= LFSR_SEED;
+      cur_len <= LFSR_SEED[6:0];
+      cur_col <= LFSR_SEED[9:7];
+    end else if (new_flower) begin
+      lfsr    <= lfsr_next;
+      cur_len <= lfsr_next[6:0];
+      cur_col <= lfsr_next[9:7];
+    end
+  end
 
-  // 2 leaves, same drop shape and size as the petals, attached partway down
-  // the stem.
-  wire leaf_l, leaf_r;
-  drop_shape #(.BX(311), .BY(329), .TX(250), .TY(309), .AX(-243), .AY(-81), .PX( 81), .PY(-243), .L(64), .R_BASE(14), .R_TIP(28))
-      lf_l (.pix_x(hpos), .pix_y(vpos), .hit(leaf_l));
-  drop_shape #(.BX(329), .BY(329), .TX(390), .TY(309), .AX( 243), .AY(-81), .PX( 81), .PY( 243), .L(64), .R_BASE(14), .R_TIP(28))
-      lf_r (.pix_x(hpos), .pix_y(vpos), .hit(leaf_r));
+  wire [9:0] head_y = GROUND_Y - (LEN_MIN + cur_len);
 
-  wire in_leaves = leaf_l | leaf_r;
+  // Position within the current flower's slot, relative to its centre.
+  wire signed [7:0]  dx = $signed({2'b0, hpos[SLOT_BITS-1:0]}) - 8'sd16;  // -16..15
+  wire signed [10:0] dy = $signed({1'b0, vpos}) - $signed({1'b0, head_y}); // ~-320..287
 
-  // Colours (RGB222). Priority front-to-back: centre, petals, leaves, stem,
-  // white background.
-  localparam [1:0] WHITE_R  = 2'b11, WHITE_G  = 2'b11, WHITE_B  = 2'b11;
-  localparam [1:0] YELLOW_R = 2'b11, YELLOW_G = 2'b11, YELLOW_B = 2'b00;
-  localparam [1:0] PURPLE_R = 2'b10, PURPLE_G = 2'b00, PURPLE_B = 2'b10;
-  localparam [1:0] GREEN_R  = 2'b00, GREEN_G  = 2'b11, GREEN_B  = 2'b00;
+  wire [7:0]  abs_dx = dx[7]  ? -dx : dx;
+  wire [10:0] abs_dy = dy[10] ? -dy : dy;
+
+  // Sign-extend both to a common width before combining, so the diagonal
+  // tests aren't corrupted by dy's much larger range.
+  wire signed [11:0] dx_ext = {{4{dx[7]}}, dx};
+  wire signed [11:0] dy_ext = {dy[10], dy};
+  wire signed [11:0] diag1  = dx_ext - dy_ext; // "\" direction
+  wire signed [11:0] diag2  = dx_ext + dy_ext; // "/" direction
+  wire [11:0] abs_diag1 = diag1[11] ? -diag1 : diag1;
+  wire [11:0] abs_diag2 = diag2[11] ? -diag2 : diag2;
+
+  wire in_stem = (abs_dx <= STEM_HALF_W) && (vpos >= head_y) && (vpos <= GROUND_Y);
+
+  wire in_head_h      = (abs_dy    <= HEAD_HALF_W)      && (abs_dx <= HEAD_R);
+  wire in_head_v      = (abs_dx    <= HEAD_HALF_W)      && (abs_dy <= HEAD_R);
+  wire in_head_diag1  = (abs_diag1 <= HEAD_HALF_W_DIAG) && (abs_dx <= HEAD_R);
+  wire in_head_diag2  = (abs_diag2 <= HEAD_HALF_W_DIAG) && (abs_dx <= HEAD_R);
+  wire in_head = in_head_h || in_head_v || in_head_diag1 || in_head_diag2;
+
+  // Flower colour palette (RGB222), warm tones only so they read clearly
+  // against the blue sky / green grass / white background.
+  reg [1:0] pal_r, pal_g, pal_b;
+  always @(*) begin
+    case (cur_col)
+      3'd0: {pal_r, pal_g, pal_b} = {2'd3, 2'd0, 2'd0}; // red
+      3'd1: {pal_r, pal_g, pal_b} = {2'd3, 2'd1, 2'd0}; // orange
+      3'd2: {pal_r, pal_g, pal_b} = {2'd3, 2'd3, 2'd0}; // yellow
+      3'd3: {pal_r, pal_g, pal_b} = {2'd3, 2'd2, 2'd1}; // salmon
+      3'd4: {pal_r, pal_g, pal_b} = {2'd3, 2'd0, 2'd2}; // pink
+      3'd5: {pal_r, pal_g, pal_b} = {2'd3, 2'd0, 2'd3}; // magenta
+      3'd6: {pal_r, pal_g, pal_b} = {2'd1, 2'd0, 2'd3}; // purple
+      3'd7: {pal_r, pal_g, pal_b} = {2'd3, 2'd1, 2'd1}; // coral
+    endcase
+  end
+
+  localparam [1:0] WHITE_R = 2'b11, WHITE_G = 2'b11, WHITE_B = 2'b11;
+  localparam [1:0] SKY_R   = 2'b00, SKY_G   = 2'b00, SKY_B   = 2'b11;
+  localparam [1:0] GRASS_R = 2'b00, GRASS_G = 2'b11, GRASS_B = 2'b00;
 
   reg [1:0] R, G, B;
   always @(*) begin
-    if (in_center)
-      {R, G, B} = {YELLOW_R, YELLOW_G, YELLOW_B};
-    else if (in_petals)
-      {R, G, B} = {PURPLE_R, PURPLE_G, PURPLE_B};
-    else if (in_leaves)
-      {R, G, B} = {GREEN_R, GREEN_G, GREEN_B};
+    if (vpos < SKY_Y)
+      {R, G, B} = {SKY_R, SKY_G, SKY_B};
+    else if (vpos >= GROUND_Y)
+      {R, G, B} = {GRASS_R, GRASS_G, GRASS_B};
+    else if (in_head)
+      {R, G, B} = {pal_r, pal_g, pal_b};
     else if (in_stem)
-      {R, G, B} = {GREEN_R, GREEN_G, GREEN_B};
+      {R, G, B} = {GRASS_R, GRASS_G, GRASS_B};
     else
       {R, G, B} = {WHITE_R, WHITE_G, WHITE_B};
   end

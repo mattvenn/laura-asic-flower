@@ -1,17 +1,19 @@
 the background is white
 
-in the center is a flower
+a series of flowers are drawn from left to right
 
-in the middle of the flower is a round yellow circle
+the stem is a green line
 
-around it there's 6 petals
+the flower is 8 lines 
 
-the petals are purple
+each stem drawn is a random length
 
-the shape of the petals are like drops
+each flower is a random colour
 
-the stem is a vertical green line 
+there should be around 20 flowers from left to right
 
-in the middle of the stem there are 2 green leaves
+the top and bottom quarter of the screen are empty colours
 
-the shape of the leaves are the same shape as the petals, but larger
+the top colour is blue
+
+the bottom colour is green to match the stems

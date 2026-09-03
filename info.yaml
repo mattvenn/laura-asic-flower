@@ -15,7 +15,6 @@ project:
   source_files:
     - tt_um_flower.v
     - hvsync_generator.v
-    - drop_shape.v
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 pinout:

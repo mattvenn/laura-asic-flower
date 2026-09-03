@@ -7,7 +7,6 @@ ifneq ($(GATES),yes)
 # RTL simulation.
 SIM_BUILD = sim_build/rtl
 VERILOG_SOURCES += $(SRC_DIR)/hvsync_generator.v
-VERILOG_SOURCES += $(SRC_DIR)/drop_shape.v
 VERILOG_SOURCES += $(SRC_DIR)/tt_um_flower.v
 
 else
